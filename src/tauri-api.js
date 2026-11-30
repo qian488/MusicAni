@@ -55,6 +55,8 @@
 
     enableLoopbackAudio: () => call('enable_loopback_audio'),
     disableLoopbackAudio: () => call('disable_loopback_audio'),
+    reconnectAudio: () => call('reconnect_audio'),
+    currentAudioDevice: () => call('current_audio_device').catch(() => ''),
     hasNativeLoopback: () => call('has_native_loopback').then(Boolean),
 
     onAudioPcm: (cb) => on('audio:pcm', cb),

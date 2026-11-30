@@ -340,6 +340,18 @@ fn disable_loopback_audio() -> bool {
     true
 }
 
+/// 重新绑定当前默认输出设备（用户切换耳机 / 播放设备后恢复采集）
+#[tauri::command]
+fn reconnect_audio(app: AppHandle) -> u32 {
+    crate::audio::restart_capture(app)
+}
+
+/// 当前绑定设备名，用于界面提示
+#[tauri::command]
+fn current_audio_device() -> String {
+    crate::audio::bound_device()
+}
+
 /// 显示 / 隐藏主窗口
 fn toggle_main_window(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
@@ -562,6 +574,7 @@ pub fn run() {
             snap_edge, collapse, is_collapsed, show_context_menu,
             open_audio_dialog, read_audio, file_to_url,
             has_native_loopback, enable_loopback_audio, disable_loopback_audio,
+            reconnect_audio, current_audio_device,
         ])
         .run(tauri::generate_context!())
         .expect("MusicAni 启动失败");

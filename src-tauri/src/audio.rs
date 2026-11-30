@@ -22,6 +22,9 @@ static SAMPLE_RATE: AtomicU32 = AtomicU32::new(0);
 static SENT_FRAMES: AtomicU32 = AtomicU32::new(0);
 static LAST_PEAK_BITS: AtomicU32 = AtomicU32::new(0);
 static STREAM: Mutex<Option<Stream>> = Mutex::new(None);
+/// 当前绑定的输出设备名。用户切换耳机/外接声卡后，旧流会一直静音，
+/// 需要重新绑定（前端「重新连接」按钮会触发）。
+static BOUND_DEVICE: Mutex<String> = Mutex::new(String::new());
 
 fn log(msg: &str) {
     eprintln!("[MusicAni] {}", msg);
@@ -50,6 +53,7 @@ pub fn start_capture(app: AppHandle) -> u32 {
         log("未找到系统输出设备");
         return 0;
     };
+    let device_name = device.name().unwrap_or_else(|_| "未知设备".into());
     let config = match device.default_output_config() {
         Ok(c) => c,
         Err(e) => {
@@ -122,6 +126,7 @@ pub fn start_capture(app: AppHandle) -> u32 {
     }
 
     *STREAM.lock().unwrap() = Some(stream);
+    *BOUND_DEVICE.lock().unwrap() = device_name.clone();
     SAMPLE_RATE.store(sample_rate, Ordering::SeqCst);
     CAPTURING.store(true, Ordering::SeqCst);
 
@@ -168,8 +173,8 @@ pub fn start_capture(app: AppHandle) -> u32 {
     });
 
     log(&format!(
-        "系统音频采集已启动: {}Hz {}ch 单声道下混 20ms 批量",
-        sample_rate, channels
+        "系统音频采集已启动: [{}] {}Hz {}ch 单声道下混 20ms 批量",
+        device_name, sample_rate, channels
     ));
     sample_rate
 }
@@ -217,4 +222,22 @@ pub fn stop_capture() {
 
 pub fn is_capturing() -> bool {
     CAPTURING.load(Ordering::SeqCst)
+}
+
+/// 重新绑定当前默认输出设备。
+/// 系统在运行中切换了播放设备（插耳机、切 HDMI、外接声卡）时，
+/// cpal 的旧 loopback 流仍绑在原端点上，会一直收不到数据（界面表现为「没连上」）。
+/// 这里彻底停掉旧流再按新的默认设备重建。
+pub fn restart_capture(app: AppHandle) -> u32 {
+    log(&format!("重新连接音频（原设备: {}）", bound_device()));
+    stop_capture();
+    // 给 WASAPI 一点时间释放旧端点，否则可能立刻又绑回同一个失效设备
+    thread::sleep(Duration::from_millis(400));
+    SENT_FRAMES.store(0, Ordering::Relaxed);
+    LAST_PEAK_BITS.store(0, Ordering::Relaxed);
+    start_capture(app)
+}
+
+pub fn bound_device() -> String {
+    BOUND_DEVICE.lock().map(|s| s.clone()).unwrap_or_default()
 }

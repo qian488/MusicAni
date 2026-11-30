@@ -13,6 +13,7 @@
     snapEdge: async () => null, collapse: async () => false, isCollapsed: async () => false,
     showContextMenu: async () => {},
     enableLoopbackAudio: async () => {}, disableLoopbackAudio: async () => {}, hasNativeLoopback: async () => false,
+    reconnectAudio: async () => 0, currentAudioDevice: async () => '',
     onSourceAction: () => {}, onPaletteAction: () => {}, onToggleClickThrough: () => {}, onToggleOnTop: () => {},
   };
 
@@ -129,7 +130,23 @@
     const show = typeof force === 'boolean' ? force : s.classList.contains('hidden');
     s.classList.toggle('hidden', !show);
     document.body.classList.toggle('settings-open', show);
-    if (show) $('settings').scrollTop = 0;
+    if (show) {
+      $('settings').scrollTop = 0;
+      refreshAudioDevice();
+    }
+  }
+
+  // 显示当前绑定的输出设备，便于判断音乐是不是从别的设备放出来的
+  function refreshAudioDevice() {
+    const el = $('audio-device');
+    if (!el) return;
+    if (window.__petRuntime !== 'tauri' || !api.currentAudioDevice) {
+      el.textContent = '';
+      return;
+    }
+    api.currentAudioDevice()
+      .then((name) => { el.textContent = name ? '当前输出设备：' + name : '当前输出设备：未绑定'; })
+      .catch(() => { el.textContent = ''; });
   }
 
   // -------------------------------------------------------------------------
@@ -270,6 +287,32 @@
   $('btn-hide').addEventListener('click', () => api.hide());
   $('btn-close').addEventListener('click', () => api.quit());
   $('btn-open-file').addEventListener('click', pickFile);
+
+  // 切换耳机 / 播放设备后，旧 loopback 流会一直静音，用它重新绑定
+  $('btn-reconnect-audio').addEventListener('click', async () => {
+    const btn = $('btn-reconnect-audio');
+    btn.disabled = true;
+    setStatus('正在重新连接音频…', '◌');
+    try {
+      if (window.__petRuntime === 'tauri') {
+        const rate = await api.reconnectAudio();
+        if (!rate) throw new Error('未找到可用的输出设备');
+        audio.setPcmSource(rate, 1);
+      } else {
+        audio.stop();
+        await audio.useSystemAudio();
+      }
+      save({ inputMode: 'system' });
+      updateStatus();
+      refreshAudioDevice();
+      toast('已重新连接系统音频');
+    } catch (e) {
+      toast('重连失败：' + e.message, true);
+      updateStatus();
+    } finally {
+      setTimeout(() => { btn.disabled = false; }, 1200);
+    }
+  });
 
   $('btn-play').addEventListener('click', async () => {
     if (audio.mode !== 'file' || !audio.audioEl) {

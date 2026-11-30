@@ -220,6 +220,14 @@ body.settings-open #status { opacity: 0; }
 }
 .primary-btn { width: 100%; margin-top: 7px; }
 
+/* 两个并排按钮（选择文件 / 重新连接） */
+.row-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+}
+.row-2 .primary-btn { margin-top: 7px; }
+
 .track-name {
   margin-top: 7px; font-size: 10px; color: #8397ba;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
