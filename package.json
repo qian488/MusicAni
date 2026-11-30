@@ -1,0 +1,17 @@
+{
+  "name": "musicani",
+  "version": "1.0.0",
+  "description": "跟着音乐呼吸的桌面粒子流 · 桌面宠物",
+  "main": "main.js",
+  "author": "MusicAni",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "dev": "electron . --dev",
+    "smoke": "electron . --smoke",
+    "icon": "node scripts/generate-icon.js"
+  },
+  "devDependencies": {
+    "electron": "^45.5.0"
+  }
+}

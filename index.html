@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MusicAni</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <canvas id="stage" title="拖动移动窗口"></canvas>
+
+  <!-- 右上角悬浮控制条 -->
+  <div id="dock" class="glass">
+    <button id="btn-play" class="dock-btn" title="播放 / 暂停 (空格)">▶</button>
+    <button id="btn-settings" class="dock-btn" title="设置">⚙</button>
+    <button id="btn-hide" class="dock-btn" title="隐藏 (Ctrl+Alt+M)">—</button>
+    <button id="btn-close" class="dock-btn danger" title="退出">×</button>
+  </div>
+
+  <!-- 底部状态条 -->
+  <div id="status" class="glass">
+    <span id="status-icon">♪</span>
+    <span id="status-text">拖入音频文件开始</span>
+  </div>
+
+  <!-- 拖放提示 -->
+  <div id="drop-overlay">
+    <div class="drop-inner">
+      <div class="drop-note">♪</div>
+      <div>松开载入音频</div>
+    </div>
+  </div>
+
+  <!-- 设置面板 -->
+  <div id="settings" class="glass hidden">
+    <div class="settings-head">
+      <span class="brand">MusicAni <small>设置</small></span>
+      <button id="settings-close" class="icon-btn" title="关闭">×</button>
+    </div>
+
+    <div class="settings-body">
+      <div class="group">
+        <div class="group-title">音频来源</div>
+        <div class="source-grid">
+          <button class="source-btn" data-source="file">音频文件</button>
+          <button class="source-btn" data-source="mic">麦克风</button>
+          <button class="source-btn" data-source="system">系统音频</button>
+        </div>
+        <div class="row">
+          <button id="btn-open-file" class="primary-btn">选择音频文件…</button>
+        </div>
+        <div id="track-name" class="track-name">尚未载入音频</div>
+      </div>
+
+      <div class="group">
+        <div class="group-title">视觉参数</div>
+        <div class="slider-row">
+          <label for="sensitivity">灵敏度 <span id="val-sensitivity">1.00</span></label>
+          <input id="sensitivity" type="range" min="0.3" max="2.5" step="0.05" value="1" />
+        </div>
+        <div class="slider-row">
+          <label for="count">粒子数量 <span id="val-count">640</span></label>
+          <input id="count" type="range" min="120" max="1400" step="20" value="640" />
+        </div>
+        <div class="slider-row">
+          <label for="volume">播放音量 <span id="val-volume">80%</span></label>
+          <input id="volume" type="range" min="0" max="1" step="0.01" value="0.8" />
+        </div>
+        <div class="slider-row">
+          <label for="opacity">窗口透明度 <span id="val-opacity">100%</span></label>
+          <input id="opacity" type="range" min="0.25" max="1" step="0.05" value="1" />
+        </div>
+      </div>
+
+      <div class="group">
+        <div class="group-title">配色方案</div>
+        <div id="palettes" class="palette-grid"></div>
+      </div>
+
+      <div class="group">
+        <div class="group-title">行为</div>
+        <label class="check"><input id="show-core" type="checkbox" checked /><span>核心光球</span></label>
+        <label class="check"><input id="show-trails" type="checkbox" checked /><span>粒子拖尾</span></label>
+        <label class="check"><input id="click-through" type="checkbox" /><span>鼠标穿透</span></label>
+        <label class="check"><input id="always-on-top" type="checkbox" checked /><span>窗口置顶</span></label>
+      </div>
+
+      <div class="hint">Ctrl+Alt+M 显示/隐藏 · Ctrl+Alt+P 切换穿透 · 空格 播放/暂停</div>
+    </div>
+  </div>
+
+  <div id="resize-grip" title="拖动调整大小"></div>
+
+  <div id="toast"></div>
+
+  <script src="src/pitch-detector.js"></script>
+  <script src="src/audio-engine.js"></script>
+  <script src="src/particle-system.js"></script>
+  <script src="src/app.js"></script>
+</body>
+</html>

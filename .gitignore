@@ -1,0 +1,22 @@
+# 依赖
+node_modules/
+
+# 运行时与测试临时文件
+smoke-screenshot.png
+smoke-settings.png
+
+# 系统文件
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# 日志
+*.log
+npm-debug.log*
+
+# 本地配置（ Electron 缓存在用户目录，此处不涉及 ）
+.env
+.env.local
+
+# WorkBuddy 内部工作记忆
+.workbuddy/
