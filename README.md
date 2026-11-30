@@ -26,6 +26,19 @@ npm run build:win       # NSIS 安装包 + 便携版（输出到 dist/）
 npm run build:portable  # 仅解包目录，快速验证
 ```
 
+### 关于包体积
+
+安装包看起来很大，是因为 Electron 把一整套 Chromium 浏览器打进了包里：主程序约 239 MB，
+加上图形驱动、ICU 数据等运行时依赖，解压后约 310 MB，NSIS 压缩后 100 MB 出头。
+项目自身的代码（源码 + 页面 + 图标）只有约 180 KB，占不到 0.1% —— 体积与功能复杂度无关，
+这是 Electron 技术选型的固定成本，VS Code、Discord 等同类应用同样如此。
+
+构建时 `scripts/after-pack.js` 会自动裁剪 Chromium 自带的 55 种语言包，只保留英文与中文，
+省下约 46 MB；`.workbuddy/` 内部记录、测试截图等也不会进入安装包。
+
+如果体积是硬约束，可考虑迁移到 Tauri（用系统 WebView，包体可降到 10 MB 以内），
+但需要重写托盘、IPC 与系统音频回环部分，成本较高。
+
 ## 使用
 
 | 操作 | 说明 |

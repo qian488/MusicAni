@@ -28,8 +28,12 @@
       "!preview/**",
       "!docs/**",
       "!tests/**",
-      "!.github/**"
+      "!.github/**",
+      "!.workbuddy/**",
+      "!smoke-*.png",
+      "!screenshot.png"
     ],
+    "afterPack": "scripts/after-pack.js",
     "win": {
       "icon": "assets/icon.png",
       "target": [
