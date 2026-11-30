@@ -61,16 +61,17 @@
 
   // Tauri 版：Rust WASAPI 采集的 PCM 通过事件推给分析链
   if (window.__petRuntime === 'tauri') {
-    window.__TAURI_INTERNALS__.listen('audio:pcm', (event) => {
-      const payload = event.payload;
-      if (Array.isArray(payload)) audio.pushPcm(payload[0]);
+    api.onAudioPcm((payload) => {
+      // Rust 端推送的是单声道 Float32 数组；兼容旧格式 { data: [...] }
+      if (Array.isArray(payload)) audio.pushPcm(payload);
+      else if (ArrayBuffer.isView(payload)) audio.pushPcm(payload);
       else if (payload && payload.data) audio.pushPcm(payload.data);
     });
   }
 
   let cfg = {
     sensitivity: 1, particleCount: 640, palette: 'aurora', volume: 0.8,
-    showCore: true, showTrails: true, clickThrough: false, alwaysOnTop: true,
+    showCore: true, showTrails: true, clickThrough: false, alwaysOnTop: true, statusAlways: false,
     opacity: 1, inputMode: 'idle', visualMode: 'particles', preset: 'custom', snapEdge: null,
   };
   let trackName = '';
@@ -118,7 +119,7 @@
     const playing = audio.mode !== 'idle' && !audio.audioEl?.paused;
     $('btn-play').classList.toggle('active', playing);
     $('btn-play').textContent = playing ? '❚❚' : '▶';
-    document.querySelectorAll('.source-btn').forEach((b) => {
+    document.querySelectorAll('.source-btn[data-source]').forEach((b) => {
       b.classList.toggle('active', b.dataset.source === audio.mode);
     });
   }
@@ -157,6 +158,8 @@
     $('show-trails').checked = !!cfg.showTrails;
     $('click-through').checked = !!cfg.clickThrough;
     $('always-on-top').checked = !!cfg.alwaysOnTop;
+    $('status-always').checked = !!cfg.statusAlways;
+    document.body.classList.toggle('status-always', !!cfg.statusAlways);
 
     document.querySelectorAll('.palette-btn').forEach((b) => {
       b.classList.toggle('active', b.dataset.palette === cfg.palette);
@@ -241,9 +244,9 @@
       }
       setStatus('正在请求音频权限…', '◌');
       if (mode === 'system' && window.__petRuntime === 'tauri') {
-        const ok = await api.enableLoopbackAudio();
-        if (!ok) throw new Error('系统音频采集启动失败');
-        audio.setPcmSource(48000, 2);
+        const rate = await api.enableLoopbackAudio();
+        if (!rate) throw new Error('系统音频采集启动失败（未找到输出设备或驱动不支持）');
+        audio.setPcmSource(rate, 1);
       } else if (mode === 'mic') await audio.useMic();
       else if (mode === 'system') await audio.useSystemAudio();
       save({ inputMode: mode });
@@ -277,8 +280,19 @@
     updateStatus();
   });
 
-  document.querySelectorAll('.source-btn').forEach((b) => {
+  document.querySelectorAll('.source-btn[data-source]').forEach((b) => {
     b.addEventListener('click', () => useSource(b.dataset.source));
+  });
+
+  // 窗口尺寸预设：拖动右下角不方便时可直接选档
+  document.querySelectorAll('.source-btn[data-size]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const target = Number(b.dataset.size);
+      const dw = target - Math.round(window.innerWidth);
+      const dh = target - Math.round(window.innerHeight);
+      if (dw || dh) api.resizeBy(dw, dh);
+      toast('窗口尺寸 ' + target + 'px');
+    });
   });
 
   const slider = (id, key, format, after) => {
@@ -298,6 +312,7 @@
   $('show-trails').addEventListener('change', (e) => save({ showTrails: e.target.checked }));
   $('click-through').addEventListener('change', (e) => save({ clickThrough: e.target.checked }));
   $('always-on-top').addEventListener('change', (e) => save({ alwaysOnTop: e.target.checked }));
+  $('status-always').addEventListener('change', (e) => save({ statusAlways: e.target.checked }));
 
   // 配色按钮
   const paletteWrap = $('palettes');
@@ -372,16 +387,30 @@
   });
 
   // 拖动窗口（渲染层实现，避免 app-region:drag 吞掉文件拖放事件）
+  // 带 3px 阈值：控制条隐藏时误点一下不会把窗口拖走
   let dragging = false;
+  let dragReady = false;
+  let dragStartX = 0;
+  let dragStartY = 0;
   let lastScreenX = 0;
   let lastScreenY = 0;
   canvas.addEventListener('mousedown', (e) => {
     if (e.button !== 0) return;
-    dragging = true;
+    dragReady = true;
+    dragging = false;
+    dragStartX = e.screenX;
+    dragStartY = e.screenY;
     lastScreenX = e.screenX;
     lastScreenY = e.screenY;
   });
   window.addEventListener('mousemove', (e) => {
+    if (dragReady && !dragging) {
+      if (Math.hypot(e.screenX - dragStartX, e.screenY - dragStartY) < 3) return;
+      dragging = true;
+      lastScreenX = e.screenX;
+      lastScreenY = e.screenY;
+      return;
+    }
     if (!dragging) return;
     const dx = e.screenX - lastScreenX;
     const dy = e.screenY - lastScreenY;
@@ -389,8 +418,8 @@
     lastScreenY = e.screenY;
     if (dx || dy) api.moveBy(dx, dy);
   });
-  window.addEventListener('mouseup', () => { dragging = false; });
-  window.addEventListener('blur', () => { dragging = false; });
+  window.addEventListener('mouseup', () => { dragging = false; dragReady = false; });
+  window.addEventListener('blur', () => { dragging = false; dragReady = false; });
 
   // 拖拽结束时检测贴边吸附
   window.addEventListener('mouseup', async () => {
@@ -477,29 +506,71 @@
     }
   });
 
-  // 右下角手柄缩放
+  // 右下角手柄缩放（用 pointer capture，鼠标移出窗口也不会中断）
   let resizing = false;
   let lastResizeX = 0;
   let lastResizeY = 0;
   const grip = $('resize-grip');
-  grip.addEventListener('mousedown', (e) => {
+  grip.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
+    e.preventDefault();
     e.stopPropagation();
     resizing = true;
     dragging = false;
     lastResizeX = e.screenX;
     lastResizeY = e.screenY;
+    try { grip.setPointerCapture(e.pointerId); } catch (_) {}
   });
-  window.addEventListener('mousemove', (e) => {
+  grip.addEventListener('pointermove', (e) => {
     if (!resizing) return;
     const dw = e.screenX - lastResizeX;
     const dh = e.screenY - lastResizeY;
+    if (!dw && !dh) return;
     lastResizeX = e.screenX;
     lastResizeY = e.screenY;
-    if (dw || dh) api.resizeBy(dw, dh);
+    api.resizeBy(dw, dh);
   });
-  window.addEventListener('mouseup', () => { resizing = false; });
+  const endResize = (e) => {
+    if (!resizing) return;
+    resizing = false;
+    try { grip.releasePointerCapture(e?.pointerId); } catch (_) {}
+  };
+  grip.addEventListener('pointerup', endResize);
+  grip.addEventListener('pointercancel', endResize);
+  grip.addEventListener('lostpointercapture', () => { resizing = false; });
   window.addEventListener('blur', () => { resizing = false; });
+
+  // Ctrl + 滚轮：连续缩放窗口（等比，围绕当前左上角）
+  window.addEventListener('wheel', (e) => {
+    if (!e.ctrlKey) return;
+    e.preventDefault();
+    const step = e.deltaY > 0 ? -24 : 24;
+    api.resizeBy(step, step);
+  }, { passive: false });
+
+  // 控制条 / 缩放手柄自动显隐：指针进入窗口或移动时淡入，静止约 2 秒后淡出
+  const dock = $('dock');
+  let idleTimer = 0;
+  const sleepUI = () => {
+    // 指针停在控制条或手柄上时保持可见
+    if (dock?.matches(':hover') || grip?.matches(':hover')) {
+      idleTimer = setTimeout(sleepUI, 1200);
+      return;
+    }
+    document.body.classList.remove('ui-awake');
+  };
+  const wakeUI = () => {
+    document.body.classList.add('ui-awake');
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(sleepUI, 2000);
+  };
+  ['pointermove', 'pointerdown', 'pointerenter'].forEach((t) =>
+    window.addEventListener(t, wakeUI, { passive: true }));
+  window.addEventListener('pointerleave', () => {
+    clearTimeout(idleTimer);
+    document.body.classList.remove('ui-awake');
+  });
+  wakeUI();
 
   // 尺寸同步
   let resizeQueued = false;

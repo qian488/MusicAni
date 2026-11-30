@@ -23,6 +23,21 @@ html, body {
   cursor: move;
   -webkit-app-region: no-drag;
   app-region: no-drag;
+  /* 边缘柔化：粒子的轨道半径会超出窗口，直接画会被 canvas 矩形硬切出直边。
+     这里用径向遮罩在靠近边界处把画面渐隐到全透明，形成自然的圆形消散，
+     而不是一刀切。对 Canvas 2D / WebGL / 波形环 / 频谱条 都生效。 */
+  -webkit-mask-image: radial-gradient(ellipse closest-side at 50% 50%,
+      #000 0 82%,
+      rgba(0, 0, 0, 0.88) 89%,
+      rgba(0, 0, 0, 0.46) 95%,
+      transparent 100%);
+  mask-image: radial-gradient(ellipse closest-side at 50% 50%,
+      #000 0 82%,
+      rgba(0, 0, 0, 0.88) 89%,
+      rgba(0, 0, 0, 0.46) 95%,
+      transparent 100%);
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
 }
 
 .glass {
@@ -48,11 +63,18 @@ html, body {
   gap: 2px;
   padding: 4px;
   border-radius: 12px;
-  opacity: 0.28;
-  transition: opacity 0.25s ease, transform 0.25s ease;
+  /* 默认完全隐藏：鼠标进入窗口并移动时才淡入，静止 2 秒后自动淡出 */
+  opacity: 0;
+  transform: translateY(-6px);
+  pointer-events: none;
+  transition: opacity 0.22s ease, transform 0.22s ease;
 }
 
-#dock:hover { opacity: 1; }
+body.ui-awake #dock {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
 body.settings-open #dock,
 body.settings-open #dock:hover,
 body.settings-open #status { opacity: 0; pointer-events: none; }
@@ -93,12 +115,16 @@ body.settings-open #status { opacity: 0; pointer-events: none; }
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  opacity: 0.72;
-  transition: opacity 0.2s;
+  /* 默认隐藏：与悬浮控制条一起随指针活动淡入 */
+  opacity: 0;
+  transition: opacity 0.22s ease;
   pointer-events: none;
 }
 
-#status:hover { opacity: 1; }
+body.ui-awake #status { opacity: 0.85; }
+/* 设置里勾选「状态条常驻」后无视自动淡出 */
+body.status-always #status { opacity: 0.85; }
+body.settings-open #status { opacity: 0; }
 #status-icon { color: #7ef0d0; font-size: 13px; }
 #status-text { overflow: hidden; text-overflow: ellipsis; }
 
@@ -264,26 +290,30 @@ input[type="range"]::-moz-range-thumb {
   position: absolute;
   right: 0;
   bottom: 0;
-  width: 20px;
-  height: 20px;
+  width: 30px;
+  height: 30px;
   z-index: 12;
   cursor: nwse-resize;
   -webkit-app-region: no-drag;
   app-region: no-drag;
-  opacity: 0.22;
+  /* 平时半透明常驻，鼠标进入窗口后高亮，避免"找不到缩放入口" */
+  opacity: 0.45;
   transition: opacity 0.2s;
+  touch-action: none;
 }
-#resize-grip:hover { opacity: 0.8; }
+body.ui-awake #resize-grip { opacity: 1; }
+#resize-grip:hover { opacity: 1; }
 #resize-grip::after {
   content: '';
   position: absolute;
   right: 4px;
   bottom: 4px;
-  width: 9px;
-  height: 9px;
-  border-right: 2px solid #cfe0ff;
-  border-bottom: 2px solid #cfe0ff;
-  border-radius: 0 0 3px 0;
+  width: 12px;
+  height: 12px;
+  border-right: 2px solid #dbe6ff;
+  border-bottom: 2px solid #dbe6ff;
+  border-radius: 0 0 4px 0;
+  filter: drop-shadow(0 0 4px rgba(150, 200, 255, 0.85));
 }
 body.settings-open #resize-grip { opacity: 0; pointer-events: none; }
 

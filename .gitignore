@@ -9,6 +9,7 @@ web/
 # 运行时与测试临时文件
 smoke-screenshot.png
 smoke-settings.png
+preview/
 
 # 系统文件
 .DS_Store

@@ -9,7 +9,7 @@ use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State};
 const PALETTES: &[&str] = &["aurora", "ocean", "sunset", "nebula", "forest", "mono"];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, rename_all = "camelCase")]
 pub struct Config {
     pub sensitivity: f64,
     pub particle_count: u32,
@@ -19,6 +19,7 @@ pub struct Config {
     pub show_trails: bool,
     pub click_through: bool,
     pub always_on_top: bool,
+    pub status_always: bool,
     pub opacity: f64,
     pub input_mode: String,
     pub visual_mode: String,
@@ -41,6 +42,7 @@ impl Default for Config {
             show_trails: true,
             click_through: false,
             always_on_top: true,
+            status_always: false,
             opacity: 1.0,
             input_mode: "idle".into(),
             visual_mode: "particles".into(),
@@ -66,10 +68,39 @@ fn config_path(app: &AppHandle) -> PathBuf {
         .join("config.json")
 }
 
+/// 旧版本配置用 snake_case 写盘，新版本统一 camelCase（与前端字段一致）。
+/// 读取时把 key 转成驼峰，避免升级后用户设置全部回到默认值。
+fn migrate_keys(v: serde_json::Value) -> serde_json::Value {
+    let serde_json::Value::Object(map) = v else { return v };
+    let mut out = serde_json::Map::with_capacity(map.len());
+    for (k, val) in map {
+        if k.contains('_') {
+            let mut camel = String::with_capacity(k.len());
+            let mut upper = false;
+            for ch in k.chars() {
+                if ch == '_' {
+                    upper = true;
+                } else if upper {
+                    camel.extend(ch.to_uppercase());
+                    upper = false;
+                } else {
+                    camel.push(ch);
+                }
+            }
+            out.insert(camel, val);
+        } else {
+            out.insert(k, val);
+        }
+    }
+    serde_json::Value::Object(out)
+}
+
 fn load_config(app: &AppHandle) -> Config {
     fs::read_to_string(config_path(app))
         .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .map(migrate_keys)
+        .and_then(|v| serde_json::from_value::<Config>(v).ok())
         .unwrap_or_default()
 }
 
@@ -91,9 +122,23 @@ fn get_config(state: State<'_, AppState>) -> Config {
 }
 
 #[tauri::command]
-fn set_config(patch: Config, app: AppHandle, state: State<'_, AppState>) -> Config {
+fn set_config(patch: serde_json::Value, app: AppHandle, state: State<'_, AppState>) -> Config {
     let mut cfg = state.config.lock().unwrap();
-    *cfg = patch;
+    // 前端只提交增量字段（与 Electron 版 IPC 语义一致），这里合并到现有配置，
+    // 否则未提交的字段会被 serde 默认值覆盖。
+    let base = serde_json::to_value(&*cfg).unwrap_or_default();
+    let merged = match (base, patch) {
+        (serde_json::Value::Object(mut b), serde_json::Value::Object(p)) => {
+            for (k, v) in p {
+                b.insert(k, v);
+            }
+            serde_json::Value::Object(b)
+        }
+        (b, _) => b,
+    };
+    if let Ok(next) = serde_json::from_value::<Config>(merged) {
+        *cfg = next;
+    }
     save_config(&app, &cfg);
     emit_config(&app, &cfg);
     cfg.clone()
@@ -146,10 +191,12 @@ fn center_window(app: AppHandle) {
 #[tauri::command]
 fn move_by(dx: f64, dy: f64, app: AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
+        // 前端传的是 CSS 逻辑像素，这里换算成物理像素，避免高 DPI 下拖动/缩放变慢
+        let scale = w.scale_factor().unwrap_or(1.0);
         if let Ok(p) = w.outer_position() {
             let _ = w.set_position(PhysicalPosition {
-                x: p.x + dx.round() as i32,
-                y: p.y + dy.round() as i32,
+                x: p.x + (dx * scale).round() as i32,
+                y: p.y + (dy * scale).round() as i32,
             });
         }
     }
@@ -158,9 +205,11 @@ fn move_by(dx: f64, dy: f64, app: AppHandle) {
 #[tauri::command]
 fn resize_by(dw: f64, dh: f64, app: AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
+        // 同上：CSS 逻辑像素 -> 物理像素
+        let scale = w.scale_factor().unwrap_or(1.0);
         if let Ok(s) = w.inner_size() {
-            let nw = (s.width as f64 + dw).round().max(240.0) as u32;
-            let nh = (s.height as f64 + dh).round().max(240.0) as u32;
+            let nw = (s.width as f64 + dw * scale).round().max(240.0) as u32;
+            let nh = (s.height as f64 + dh * scale).round().max(240.0) as u32;
             let _ = w.set_size(PhysicalSize { width: nw, height: nh });
         }
     }
@@ -279,8 +328,9 @@ fn has_native_loopback() -> bool {
     true
 }
 
+/// 返回实际采集采样率；0 表示启动失败
 #[tauri::command]
-fn enable_loopback_audio(app: AppHandle) -> bool {
+fn enable_loopback_audio(app: AppHandle) -> u32 {
     crate::audio::start_capture(app)
 }
 
@@ -288,6 +338,91 @@ fn enable_loopback_audio(app: AppHandle) -> bool {
 fn disable_loopback_audio() -> bool {
     crate::audio::stop_capture();
     true
+}
+
+/// 显示 / 隐藏主窗口
+fn toggle_main_window(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        if w.is_visible().unwrap_or(false) {
+            let _ = w.hide();
+        } else {
+            let _ = w.show();
+            let _ = w.set_focus();
+        }
+    }
+}
+
+/// 切换鼠标穿透并持久化
+fn toggle_click_through_state(app: &AppHandle) {
+    let st = app.state::<AppState>();
+    let mut cfg = st.config.lock().unwrap();
+    cfg.click_through = !cfg.click_through;
+    let v = cfg.click_through;
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.set_ignore_cursor_events(v);
+    }
+    save_config(app, &cfg);
+    drop(cfg);
+    let _ = app.emit("action:toggle-clickthrough", ());
+}
+
+/// 全局快捷键：与 Electron 版对齐（Ctrl+Alt+M 显示/隐藏，Ctrl+Alt+P 鼠标穿透）。
+/// 热键消息只会投递到「注册它的那个线程」的消息队列，所以注册与消息循环必须在同一线程。
+#[cfg(target_os = "windows")]
+fn spawn_global_hotkeys(app: AppHandle) {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        RegisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetMessageW, MSG, WM_HOTKEY};
+
+    std::thread::spawn(move || unsafe {
+        let ok_m = RegisterHotKey(
+            std::ptr::null_mut(),
+            1,
+            MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
+            b'M' as u32,
+        );
+        let ok_p = RegisterHotKey(
+            std::ptr::null_mut(),
+            2,
+            MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
+            b'P' as u32,
+        );
+        if ok_m == 0 && ok_p == 0 {
+            // 两个热键都被占用（例如 Electron 版同时开着），直接放弃，不影响主功能
+            return;
+        }
+        let mut msg: MSG = std::mem::zeroed();
+        loop {
+            let ret = GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0);
+            if ret <= 0 {
+                break;
+            }
+            if msg.message == WM_HOTKEY {
+                match msg.wParam {
+                    1 if ok_m != 0 => toggle_main_window(&app),
+                    2 if ok_p != 0 => toggle_click_through_state(&app),
+                    _ => {}
+                }
+            }
+        }
+    });
+}
+
+#[cfg(not(target_os = "windows"))]
+fn spawn_global_hotkeys(_app: AppHandle) {}
+
+/// 保存的位置是否还落在某块显示器上（至少留 60px 可见），避免恢复成屏幕外
+fn point_on_screen(w: &tauri::WebviewWindow, x: i32, y: i32) -> bool {
+    match w.available_monitors() {
+        Ok(mons) => mons.iter().any(|m| {
+            let a = m.work_area();
+            let (ax, ay) = (a.position.x, a.position.y);
+            let (aw, ah) = (a.size.width as i32, a.size.height as i32);
+            x + 60 > ax && x < ax + aw - 60 && y + 60 > ay && y < ay + ah - 60
+        }),
+        Err(_) => false,
+    }
 }
 
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
@@ -392,7 +527,9 @@ pub fn run() {
             if cfg.width >= 240 && cfg.height >= 240 {
                 let _ = w.set_size(PhysicalSize { width: cfg.width, height: cfg.height });
             }
-            if cfg.x >= 0 && cfg.y >= 0 {
+            // 只有保存的位置仍然落在某块显示器上才恢复，否则回到当前屏右下角，
+            // 避免换显示器/改分辨率后窗口恢复成「看不见」的状态。
+            if cfg.x >= 0 && cfg.y >= 0 && point_on_screen(&w, cfg.x, cfg.y) {
                 let _ = w.set_position(PhysicalPosition { x: cfg.x, y: cfg.y });
             } else if let Some(mon) = w.current_monitor().ok().flatten() {
                 let area = mon.work_area();
@@ -409,6 +546,7 @@ pub fn run() {
                 collapsed: Mutex::new(false),
             });
             build_tray(app.handle())?;
+            spawn_global_hotkeys(app.handle().clone());
             Ok(())
         })
         .on_window_event(|window, event| {

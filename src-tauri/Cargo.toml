@@ -18,3 +18,16 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 cpal = "0.16"
 parking_lot = "0.12"
+
+# 全局快捷键（Ctrl+Alt+M / Ctrl+Alt+P）：Tauri 2 没有内置热键，直接用 Win32 RegisterHotKey，
+# 避免为两个快捷键引入额外插件依赖。
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+[features]
+# 生产构建必须开启：启用内嵌资源协议（tauri://localhost）。
+# 不开则 tauri 判定为 dev 模式，会去连 devUrl(http://localhost:1420) 导致白屏。
+custom-protocol = ["tauri/custom-protocol"]

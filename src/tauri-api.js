@@ -7,18 +7,32 @@
   if (!window.__TAURI_INTERNALS__) return;
   if (window.petAPI) return;
 
-  const invoke = window.__TAURI_INTERNALS__.invoke;
-  const listen = window.__TAURI_INTERNALS__.listen;
-  const emit = window.__TAURI_INTERNALS__.emit;
+  const internals = window.__TAURI_INTERNALS__;
+  const invoke = internals.invoke;
 
   function call(cmd, args) {
     return invoke(cmd, args || {});
   }
 
-  // 事件监听：Tauri 事件名与 Electron IPC 通道名保持一致
+  // 注意：Tauri 2 的 __TAURI_INTERNALS__ 只暴露 invoke/transformCallback 等，
+  // 并没有 listen/emit（那是 @tauri-apps/api 封装出来的）。这里直接用 event 插件
+  // 命令实现，否则 listen 为 undefined 会抛错并中断整个前端初始化。
   const listeners = [];
   function on(name, cb) {
-    listen(name, (event) => cb(event.payload)).then((unlisten) => listeners.push(unlisten));
+    const id = internals.transformCallback((event) => cb(event.payload), false);
+    invoke('plugin:event|listen', {
+      event: name,
+      target: { kind: 'Any' },
+      handler: id,
+    })
+      .then(() => {
+        listeners.push(() => invoke('plugin:event|unlisten', { event: name, eventId: id }));
+      })
+      .catch((e) => console.error('[MusicAni] 事件订阅失败:', name, e));
+  }
+
+  function emitEvent(name, payload) {
+    return invoke('plugin:event|emit', { event: name, payload });
   }
 
   window.petAPI = {
@@ -42,6 +56,8 @@
     enableLoopbackAudio: () => call('enable_loopback_audio'),
     disableLoopbackAudio: () => call('disable_loopback_audio'),
     hasNativeLoopback: () => call('has_native_loopback').then(Boolean),
+
+    onAudioPcm: (cb) => on('audio:pcm', cb),
 
     openAudioDialog: () => new Promise((resolve) => {
       const input = document.createElement('input');
@@ -71,5 +87,5 @@
 
   // 窗口拖动：Tauri 用原生 startDragging，Electron 版用 IPC 逐帧移动
   window.__petRuntime = 'tauri';
-  window.__petEmit = emit;
+  window.__petEmit = emitEvent;
 })();

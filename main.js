@@ -58,6 +58,7 @@ const DEFAULT_CONFIG = {
   palette: 'aurora',
   showCore: true,
   showTrails: true,
+  statusAlways: false,
   inputMode: 'idle',
   volume: 0.8,
 };

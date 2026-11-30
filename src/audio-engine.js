@@ -55,10 +55,11 @@ class AudioEngine {
     this.ensureContext();
     this.mode = 'system';
     this._pcmRate = sampleRate || this.ctx.sampleRate;
-    this._pcmChannels = channels || 2;
+    this._pcmChannels = channels || 1;
+    this._pcmResampleAcc = 0; // 重采样累加相位
     // 用 ScriptProcessor 作为 PCM 注入节点：把收到的样本写入 analyser
     const bufSize = 2048;
-    this._pcmNode = this.ctx.createScriptProcessor(bufSize, 2, 2);
+    this._pcmNode = this.ctx.createScriptProcessor(bufSize, 1, 2);
     this._pcmQueue = [];
     this._pcmNode.onaudioprocess = (e) => {
       const out = e.outputBuffer;
@@ -70,15 +71,16 @@ class AudioEngine {
         const need = L.length - idx;
         const take = Math.min(need, chunk.length - chunk.offset);
         for (let i = 0; i < take; i++) {
-          L[idx + i] = chunk.data[chunk.offset + i];
-          R[idx + i] = chunk.data[chunk.offset + i];
+          const v = chunk.data[chunk.offset + i];
+          L[idx + i] = v;
+          R[idx + i] = v;
         }
         idx += take;
         chunk.offset += take;
         if (chunk.offset >= chunk.length) this._pcmQueue.shift();
       }
       // 队列堆积过多时丢弃旧数据，避免延迟
-      if (this._pcmQueue.length > 12) this._pcmQueue.splice(0, this._pcmQueue.length - 12);
+      if (this._pcmQueue.length > 24) this._pcmQueue.splice(0, this._pcmQueue.length - 24);
     };
     this.source = this._pcmNode;
     this._pcmNode.connect(this.analyser);
@@ -87,13 +89,46 @@ class AudioEngine {
     this._pcmSink.gain.value = 0;
     this._pcmNode.connect(this._pcmSink);
     this._pcmSink.connect(this.ctx.destination);
+    // WebView2 自动播放策略可能让 AudioContext 处于 suspended，需用户手势唤醒
+    this._armResumeOnGesture();
     this._emit('playing', { name: '系统音频' });
   }
 
-  /** 接收 Rust 端发来的 PCM（Float32Array，交错声道） */
+  /** 无用户手势时 AudioContext 可能被挂起：挂一次性监听，首次交互即唤醒 */
+  _armResumeOnGesture() {
+    if (!this.ctx || this.ctx.state === 'running') return;
+    const resume = () => {
+      this.ctx.resume().catch(() => {});
+    };
+    resume();
+    ['pointerdown', 'keydown'].forEach((ev) => {
+      window.addEventListener(ev, resume, { once: true, passive: true });
+    });
+  }
+
+  /** 接收 Rust 端发来的 PCM（单声道 Float32），按需重采样到上下文采样率 */
   pushPcm(pcm) {
     if (!this._pcmQueue || this.mode !== 'system') return;
-    const data = pcm instanceof Float32Array ? pcm : new Float32Array(pcm);
+    let data = pcm instanceof Float32Array ? pcm : new Float32Array(pcm);
+    if (!data.length) return;
+
+    const target = this.ctx.sampleRate;
+    const src = this._pcmRate || target;
+    if (Math.abs(src - target) > 1) {
+      // 线性插值重采样：设备 44.1k → 上下文 48k 之类的场景，否则会变调
+      const ratio = src / target;
+      const outLen = Math.max(1, Math.floor(data.length / ratio));
+      const out = new Float32Array(outLen);
+      for (let i = 0; i < outLen; i++) {
+        const pos = i * ratio;
+        const i0 = Math.floor(pos);
+        const frac = pos - i0;
+        const a = data[i0] ?? 0;
+        const b = data[i0 + 1] ?? a;
+        out[i] = a + (b - a) * frac;
+      }
+      data = out;
+    }
     this._pcmQueue.push({ data, offset: 0, length: data.length });
   }
 
@@ -132,7 +167,13 @@ class AudioEngine {
         this.pitchDetector = new PitchDetector(this.ctx.sampleRate, { minFreq: 65, maxFreq: 1200, downsample: 4 });
       }
     }
-    if (this.ctx.state === 'suspended') await this.ctx.resume();
+    // 注意：WebView2 下 resume() 可能因自动播放策略一直 pending，不能无限等待
+    if (this.ctx.state === 'suspended') {
+      await Promise.race([
+        this.ctx.resume().catch(() => {}),
+        new Promise((r) => setTimeout(r, 300)),
+      ]);
+    }
     return this.ctx;
   }
 

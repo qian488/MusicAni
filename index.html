@@ -87,6 +87,16 @@
       </div>
 
       <div class="group">
+        <div class="group-title">窗口尺寸</div>
+        <div class="source-grid">
+          <button class="source-btn" data-size="320">小 320</button>
+          <button class="source-btn" data-size="420">中 420</button>
+          <button class="source-btn" data-size="560">大 560</button>
+        </div>
+        <div class="track-name">也可拖动右下角手柄，或按住 Ctrl 滚轮连续缩放</div>
+      </div>
+
+      <div class="group">
         <div class="group-title">配色方案</div>
         <div id="palettes" class="palette-grid"></div>
       </div>
@@ -97,9 +107,11 @@
         <label class="check"><input id="show-trails" type="checkbox" checked /><span>粒子拖尾</span></label>
         <label class="check"><input id="click-through" type="checkbox" /><span>鼠标穿透</span></label>
         <label class="check"><input id="always-on-top" type="checkbox" checked /><span>窗口置顶</span></label>
+        <label class="check"><input id="status-always" type="checkbox" /><span>状态条常驻</span></label>
+        <div class="track-name">不勾选时，状态条与控制条一样随指针淡入淡出</div>
       </div>
 
-      <div class="hint">Ctrl+Alt+M 显示/隐藏 · Ctrl+Alt+P 切换穿透 · 空格 播放/暂停</div>
+      <div class="hint">Ctrl+Alt+M 显示/隐藏 · Ctrl+Alt+P 切换穿透 · 空格 播放/暂停 · Ctrl+滚轮 缩放窗口</div>
     </div>
   </div>
 
