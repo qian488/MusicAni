@@ -49,6 +49,54 @@ class AudioEngine {
 
   setLoopbackHooks(hooks) { this.loopbackHooks = hooks; }
 
+  /** Tauri 版：由 Rust WASAPI 采集的 PCM 数据喂入分析链 */
+  setPcmSource(sampleRate, channels) {
+    this.stop();
+    this.ensureContext();
+    this.mode = 'system';
+    this._pcmRate = sampleRate || this.ctx.sampleRate;
+    this._pcmChannels = channels || 2;
+    // 用 ScriptProcessor 作为 PCM 注入节点：把收到的样本写入 analyser
+    const bufSize = 2048;
+    this._pcmNode = this.ctx.createScriptProcessor(bufSize, 2, 2);
+    this._pcmQueue = [];
+    this._pcmNode.onaudioprocess = (e) => {
+      const out = e.outputBuffer;
+      const L = out.getChannelData(0), R = out.getChannelData(1);
+      L.fill(0); R.fill(0);
+      let idx = 0;
+      while (idx < L.length && this._pcmQueue.length) {
+        const chunk = this._pcmQueue[0];
+        const need = L.length - idx;
+        const take = Math.min(need, chunk.length - chunk.offset);
+        for (let i = 0; i < take; i++) {
+          L[idx + i] = chunk.data[chunk.offset + i];
+          R[idx + i] = chunk.data[chunk.offset + i];
+        }
+        idx += take;
+        chunk.offset += take;
+        if (chunk.offset >= chunk.length) this._pcmQueue.shift();
+      }
+      // 队列堆积过多时丢弃旧数据，避免延迟
+      if (this._pcmQueue.length > 12) this._pcmQueue.splice(0, this._pcmQueue.length - 12);
+    };
+    this.source = this._pcmNode;
+    this._pcmNode.connect(this.analyser);
+    // ScriptProcessor 需要连到 destination 才会被驱动；用静音 gain 隔离
+    this._pcmSink = this.ctx.createGain();
+    this._pcmSink.gain.value = 0;
+    this._pcmNode.connect(this._pcmSink);
+    this._pcmSink.connect(this.ctx.destination);
+    this._emit('playing', { name: '系统音频' });
+  }
+
+  /** 接收 Rust 端发来的 PCM（Float32Array，交错声道） */
+  pushPcm(pcm) {
+    if (!this._pcmQueue || this.mode !== 'system') return;
+    const data = pcm instanceof Float32Array ? pcm : new Float32Array(pcm);
+    this._pcmQueue.push({ data, offset: 0, length: data.length });
+  }
+
   _emit(state, detail) {
     if (this.onStateChange) this.onStateChange(state, detail);
   }
@@ -104,6 +152,16 @@ class AudioEngine {
       this.stream.getTracks().forEach((t) => t.stop());
       this.stream = null;
     }
+    if (this._pcmNode) {
+      try { this._pcmNode.disconnect(); } catch (_) {}
+      this._pcmNode.onaudioprocess = null;
+      this._pcmNode = null;
+    }
+    if (this._pcmSink) {
+      try { this._pcmSink.disconnect(); } catch (_) {}
+      this._pcmSink = null;
+    }
+    this._pcmQueue = null;
     this.mode = 'idle';
     this.bassHistory.length = 0;
     this.pitchDetector?.reset();

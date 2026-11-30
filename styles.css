@@ -287,6 +287,32 @@ input[type="range"]::-moz-range-thumb {
 }
 body.settings-open #resize-grip { opacity: 0; pointer-events: none; }
 
+/* ---------------- 右键菜单（Tauri 版） ---------------- */
+#ctx-menu {
+  position: absolute;
+  z-index: 60;
+  min-width: 150px;
+  padding: 5px;
+  background: rgba(18, 20, 32, 0.94);
+  border: 1px solid rgba(255,255,255,0.14);
+  border-radius: 10px;
+  backdrop-filter: blur(14px);
+}
+#ctx-menu button {
+  display: block;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #e6e8f2;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+#ctx-menu button:hover { background: rgba(255,255,255,0.12); }
+#ctx-menu .ctx-sep { height: 1px; margin: 4px 6px; background: rgba(255,255,255,0.12); }
+
 /* ---------------- Toast ---------------- */
 #toast {
   position: absolute;

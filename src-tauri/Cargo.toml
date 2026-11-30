@@ -1,0 +1,20 @@
+[package]
+name = "musicani"
+version = "1.0.0"
+description = "跟着音乐呼吸的桌面粒子流"
+authors = ["MusicAni"]
+edition = "2021"
+
+[lib]
+name = "musicani_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+cpal = "0.16"
+parking_lot = "0.12"

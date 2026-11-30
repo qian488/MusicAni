@@ -3,6 +3,8 @@ node_modules/
 
 # 打包产物（由 CI/Release 生成，不入库）
 dist/
+src-tauri/target/
+web/
 
 # 运行时与测试临时文件
 smoke-screenshot.png

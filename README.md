@@ -8,36 +8,45 @@
 
 ## 下载安装包
 
-到 [Releases](https://github.com/qian488/MusicAni/releases) 下载 Windows 安装包（`.exe`）或便携版，双击即可运行，无需安装 Node。
+到 [Releases](https://github.com/qian488/MusicAni/releases) 下载：
+
+| 版本 | 安装包 | 说明 |
+| --- | --- | --- |
+| **Tauri 版（推荐）** | `MusicAni_1.0.0_x64-setup.exe`（约 2 MB） | 用系统 WebView2，体积极小 |
+| Electron 版 | `MusicAni Setup 1.0.0.exe`（约 109 MB） | 自带浏览器内核，兼容性最好 |
+
+两版功能一致，任选其一。Windows 11 默认已带 WebView2；Windows 10 若缺失，Tauri 安装包会自动引导安装。
 
 ## 源码运行
 
 ```bash
 npm install
-npm start
+
+npm start              # Electron 版
+npm run tauri:dev      # Tauri 版（需 Rust 环境）
 ```
 
-开发模式（打开 DevTools）：`npm run dev` · 冒烟测试：`npm run smoke` · 单元测试：`npm test`
+开发模式（Electron）：`npm run dev` · 冒烟测试：`npm run smoke` · 单元测试：`npm test`
 
 ## 打包
 
 ```bash
-npm run build:win       # NSIS 安装包 + 便携版（输出到 dist/）
-npm run build:portable  # 仅解包目录，快速验证
+npm run build:win       # Electron：NSIS 安装包 + 便携版（输出到 dist/）
+npm run tauri:build     # Tauri：MSI + NSIS（输出到 src-tauri/target/release/bundle/）
 ```
+
+前端代码是单一来源：`npm run web:sync` 会把 `index.html`、`styles.css`、`src/` 同步到 `web/` 供 Tauri 使用，两个版本共用同一套渲染与音频分析逻辑。
 
 ### 关于包体积
 
-安装包看起来很大，是因为 Electron 把一整套 Chromium 浏览器打进了包里：主程序约 239 MB，
-加上图形驱动、ICU 数据等运行时依赖，解压后约 310 MB，NSIS 压缩后 100 MB 出头。
-项目自身的代码（源码 + 页面 + 图标）只有约 180 KB，占不到 0.1% —— 体积与功能复杂度无关，
-这是 Electron 技术选型的固定成本，VS Code、Discord 等同类应用同样如此。
+Electron 版之所以约 109 MB，是因为它把一整套 Chromium 浏览器打进了包里：主程序 239 MB，
+加上图形驱动、ICU 数据等依赖，解压后 311 MB。项目自身代码只有约 180 KB（占 0.05%），
+体积与功能复杂度无关，是 Electron 的固定成本。`scripts/after-pack.js` 会裁剪掉 55 种
+语言包中的 52 种（省 47 MB），并排除内部记录与测试截图。
 
-构建时 `scripts/after-pack.js` 会自动裁剪 Chromium 自带的 55 种语言包，只保留英文与中文，
-省下约 46 MB；`.workbuddy/` 内部记录、测试截图等也不会进入安装包。
-
-如果体积是硬约束，可考虑迁移到 Tauri（用系统 WebView，包体可降到 10 MB 以内），
-但需要重写托盘、IPC 与系统音频回环部分，成本较高。
+**Tauri 版只有约 2 MB**，因为它复用系统的 WebView2，不再打包浏览器内核。
+`src-tauri/src/` 下是 Rust 写的窗口管理、托盘、右键菜单、贴边吸附与 WASAPI 系统音频回环，
+前端与 Electron 版完全共用。
 
 ## 使用
 
@@ -96,6 +105,11 @@ MusicAni/
 ├── main.js                  Electron 主进程：透明置顶窗口、托盘、快捷键、配置持久化
 ├── preload.js               安全 IPC 桥
 ├── index.html / styles.css  渲染层 UI
+├── src-tauri/                Tauri 版（Rust）
+│   ├── src/lib.rs           窗口、托盘、右键菜单、IPC、贴边吸附
+│   ├── src/audio.rs         WASAPI 系统音频回环采集
+│   ├── tauri.conf.json      窗口透明/置顶等配置
+│   └── capabilities/        权限声明
 ├── src/
 │   ├── audio-engine.js      音频输入与特征提取（频段/RMS/节拍/质心）
 │   ├── pitch-detector.js    YIN 音高检测
@@ -103,10 +117,12 @@ MusicAni/
 │   ├── particle-system.js   Canvas 2D 粒子渲染与配色方案
 │   ├── alt-renderers.js     波形环 / 频谱条渲染器
 │   ├── webgl-renderer.js    WebGL 粒子渲染器（可选高性能后端）
+│   ├── tauri-api.js         Tauri 版的 petAPI 适配层
 │   └── app.js               交互与配置粘合层
+├── web/                     Tauri 用的前端镜像（由 web:sync 生成）
 ├── tests/audio.test.js      算法单元测试（Node test runner）
 ├── .github/workflows/ci.yml GitHub Actions CI
-└── scripts/generate-icon.js 零依赖生成 256×256 图标
+└── scripts/                 图标生成、打包后处理、前端同步脚本
 ```
 
 配置保存在 `%APPDATA%/musicani/musicani-config.json`（窗口位置、灵敏度、配色等）。

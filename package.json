@@ -13,7 +13,11 @@
     "test": "node --test tests/*.test.js",
     "build:win": "electron-builder --win --x64",
     "build:portable": "electron-builder --win --x64 --dir",
-    "pack": "electron-builder --dir"
+    "pack": "electron-builder --dir",
+    "web:sync": "node scripts/sync-web.js",
+    "tauri:dev": "npm run web:sync && tauri dev",
+    "tauri:build": "npm run web:sync && tauri build",
+    "tauri:icons": "node scripts/generate-tauri-icons.js"
   },
   "build": {
     "appId": "com.musicani.desktop",
@@ -37,8 +41,18 @@
     "win": {
       "icon": "assets/icon.png",
       "target": [
-        { "target": "nsis", "arch": ["x64"] },
-        { "target": "portable", "arch": ["x64"] }
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
       ]
     },
     "nsis": {
@@ -53,6 +67,7 @@
     }
   },
   "devDependencies": {
+    "@tauri-apps/cli": "^2.13.0",
     "electron": "^45.5.0",
     "electron-audio-loopback": "^1.0.6",
     "electron-builder": "^26.18.0"

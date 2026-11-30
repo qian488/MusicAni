@@ -59,6 +59,15 @@
     disable: () => api.disableLoopbackAudio(),
   });
 
+  // Tauri 版：Rust WASAPI 采集的 PCM 通过事件推给分析链
+  if (window.__petRuntime === 'tauri') {
+    window.__TAURI_INTERNALS__.listen('audio:pcm', (event) => {
+      const payload = event.payload;
+      if (Array.isArray(payload)) audio.pushPcm(payload[0]);
+      else if (payload && payload.data) audio.pushPcm(payload.data);
+    });
+  }
+
   let cfg = {
     sensitivity: 1, particleCount: 640, palette: 'aurora', volume: 0.8,
     showCore: true, showTrails: true, clickThrough: false, alwaysOnTop: true,
@@ -210,6 +219,11 @@
   async function pickFile() {
     const path = await api.openAudioDialog();
     if (!path) return;
+    // Tauri 版：file input 直接返回 blob: URL
+    if (path.startsWith('blob:')) {
+      await loadFromUrl(path, fileNameFromUrl(path));
+      return;
+    }
     const name = path.split(/[\\/]/).pop();
     try {
       const bytes = await api.readAudio(path);
@@ -226,7 +240,11 @@
         return;
       }
       setStatus('正在请求音频权限…', '◌');
-      if (mode === 'mic') await audio.useMic();
+      if (mode === 'system' && window.__petRuntime === 'tauri') {
+        const ok = await api.enableLoopbackAudio();
+        if (!ok) throw new Error('系统音频采集启动失败');
+        audio.setPcmSource(48000, 2);
+      } else if (mode === 'mic') await audio.useMic();
       else if (mode === 'system') await audio.useSystemAudio();
       save({ inputMode: mode });
       updateStatus();
@@ -388,11 +406,49 @@
     }
   });
 
-  // 右键菜单
-  canvas.addEventListener('contextmenu', (e) => {
-    e.preventDefault();
-    api.showContextMenu();
-  });
+  // 右键菜单：Tauri 环境用前端 HTML 菜单（Rust 端不弹原生菜单）
+  if (window.__petRuntime === 'tauri') {
+    const ctx = document.createElement('div');
+    ctx.id = 'ctx-menu';
+    ctx.className = 'hidden';
+    document.body.appendChild(ctx);
+    const ctxItems = [
+      ['系统音频', () => useSource('system')],
+      ['麦克风', () => useSource('mic')],
+      ['本地文件…', () => pickFile()],
+      ['—', null],
+      ['切换鼠标穿透', () => save({ clickThrough: !cfg.clickThrough })],
+      ['切换置顶', () => save({ alwaysOnTop: !cfg.alwaysOnTop })],
+      ['设置…', () => toggleSettings(true)],
+      ['—', null],
+      ['隐藏窗口', () => api.hide()],
+      ['退出', () => api.quit()],
+    ];
+    for (const [label, fn] of ctxItems) {
+      if (label === '—') {
+        const sep = document.createElement('div');
+        sep.className = 'ctx-sep';
+        ctx.appendChild(sep);
+        continue;
+      }
+      const item = document.createElement('button');
+      item.textContent = label;
+      item.addEventListener('click', () => { ctx.classList.add('hidden'); fn(); });
+      ctx.appendChild(item);
+    }
+    window.addEventListener('click', () => ctx.classList.add('hidden'));
+    canvas.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      ctx.style.left = Math.min(e.clientX, innerWidth - 180) + 'px';
+      ctx.style.top = Math.min(e.clientY, innerHeight - 320) + 'px';
+      ctx.classList.remove('hidden');
+    });
+  } else {
+    canvas.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      api.showContextMenu();
+    });
+  }
   api.onSourceAction((mode) => useSource(mode));
   api.onPaletteAction((key) => save({ palette: key }));
   api.onToggleClickThrough(() => {
