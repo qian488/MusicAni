@@ -43,7 +43,11 @@ class AudioEngine {
     this.onStateChange = null;
     this.onError = null;
     this.onEnded = null;
+    // 原生 loopback 钩子，由 app.js 注入（Electron 环境）
+    this.loopbackHooks = null;
   }
+
+  setLoopbackHooks(hooks) { this.loopbackHooks = hooks; }
 
   _emit(state, detail) {
     if (this.onStateChange) this.onStateChange(state, detail);
@@ -194,6 +198,13 @@ class AudioEngine {
         throw new Error('当前环境不支持屏幕音频捕获');
       }
 
+      // 优先启用原生 loopback（electron-audio-loopback，免弹窗、跨平台）
+      const useNative = this.loopbackHooks?.hasNative?.() && this.loopbackHooks?.enable;
+      if (useNative) {
+        try { await this.loopbackHooks.enable(); }
+        catch (e) { console.warn('[AudioEngine] 原生 loopback 启用失败，降级到默认捕获:', e.message); }
+      }
+
       // Electron / Chromium 各版本对约束支持不一致，逐级降级尝试
       const attempts = [
         { video: true, audio: true },
@@ -210,6 +221,10 @@ class AudioEngine {
           lastErr = err;
           if (err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError') break;
         }
+      }
+      // 捕获到流后恢复 getDisplayMedia 默认行为（下次文件模式等不受影响）
+      if (useNative && this.loopbackHooks?.disable) {
+        try { await this.loopbackHooks.disable(); } catch (_) {}
       }
       if (!stream) throw lastErr || new Error('无法启动屏幕音频捕获');
 
@@ -232,6 +247,10 @@ class AudioEngine {
       });
       this._emit('playing', { name: '系统音频' });
     } catch (e) {
+      // 异常时确保恢复 getDisplayMedia 默认行为
+      if (this.loopbackHooks?.disable) {
+        try { await this.loopbackHooks.disable(); } catch (_) {}
+      }
       this._fail(e, 'useSystemAudio');
     }
   }
@@ -267,7 +286,7 @@ class AudioEngine {
         mid: this.smoothed.mid, treble: this.smoothed.treble,
         bands: this.bands, centroid: this.smoothed.centroid,
         beat: false, beatStrength: this.beatStrength,
-        waveform: null, active: false,
+        waveform: null, frequencyData: null, active: false,
         pitch: 0, midi: 0, note: '', clarity: 0,
       };
     }
@@ -380,6 +399,7 @@ class AudioEngine {
       beat: this.beat,
       beatStrength: this.beatStrength,
       waveform: this.timeData,
+      frequencyData: this.freqData,
       active: this.mode !== 'idle',
       pitch: this.pitch,
       midi: this.midi,

@@ -224,6 +224,17 @@ input[type="range"]::-moz-range-thumb {
   background: #8ef0d4; border: 2px solid #12202b;
 }
 
+.preset-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.preset-btn {
+  border: 1px solid rgba(255,255,255,.13);
+  background: rgba(255,255,255,.04);
+  border-radius: 8px; padding: 7px 3px;
+  color: #becbe6; font-size: 10px; cursor: pointer;
+  transition: all .18s;
+}
+.preset-btn:hover { background: rgba(255,255,255,.1); color: #fff; }
+.preset-btn.active { border-color: rgba(126,240,208,.6); background: rgba(126,240,208,.12); color: #d8fff4; }
+
 .palette-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 .palette-btn {
   border: 1px solid rgba(255,255,255,.13);

@@ -24,7 +24,8 @@ function chunk(type, data) {
   return Buffer.concat([len, t, data, crc]);
 }
 
-const size = 64;
+// 256×256：同时满足托盘图标与 electron-builder 打包要求（≥256×256）
+const size = 256;
 const stride = size * 4 + 1;
 const raw = Buffer.alloc(stride * size);
 

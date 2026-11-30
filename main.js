@@ -14,7 +14,23 @@ const {
 const path = require('path');
 const fs = require('fs');
 
+// 原生系统音频回环（免 getDisplayMedia 弹窗），必须在 app ready 前初始化
+let audioLoopback = null;
+try {
+  audioLoopback = require('electron-audio-loopback');
+  audioLoopback.initMain();
+  console.log('[MusicAni] 原生音频回环已初始化');
+} catch (e) {
+  console.warn('[MusicAni] 音频回环模块加载失败，将降级到 getDisplayMedia:', e.message);
+}
+
 const isDev = process.argv.includes('--dev');
+
+// 配色名称（主进程右键菜单用，与 src/particle-system.js 的 PALETTES 对应）
+const PALETTES_MAIN = {
+  aurora: '极光', ember: '余烬', ocean: '深海',
+  neon: '霓虹', mono: '月白', prism: '棱镜',
+};
 
 // 允许无用户手势时启动 AudioContext / 媒体捕获（桌面宠物开机即用所需）
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
@@ -275,6 +291,33 @@ function registerIPC() {
   ipcMain.handle('window:show', () => showWindow());
   ipcMain.handle('app:quit', () => { app.quitting = true; app.quit(); });
 
+  // 窗口右键菜单
+  ipcMain.handle('menu:context', () => {
+    if (!win || win.isDestroyed()) return;
+    const menu = Menu.buildFromTemplate([
+      {
+        label: '输入源', submenu: [
+          { label: '系统音频', click: () => win.webContents.send('action:source', 'system') },
+          { label: '麦克风', click: () => win.webContents.send('action:source', 'mic') },
+          { label: '音频文件…', click: () => win.webContents.send('action:source', 'file') },
+        ],
+      },
+      {
+        label: '配色', submenu: Object.entries(PALETTES_MAIN).map(([key, name]) => ({
+          label: name, click: () => win.webContents.send('action:palette', key),
+        })),
+      },
+      { type: 'separator' },
+      { label: '鼠标穿透', type: 'checkbox', checked: config.clickThrough, click: () => win.webContents.send('action:toggle-clickthrough') },
+      { label: '窗口置顶', type: 'checkbox', checked: config.alwaysOnTop, click: () => win.webContents.send('action:toggle-ontop') },
+      { type: 'separator' },
+      { label: '设置…', click: () => win.webContents.send('ui:toggle-settings') },
+      { label: '隐藏', click: () => win.hide() },
+      { label: '退出', click: () => { app.quitting = true; app.quit(); } },
+    ]);
+    menu.popup({ window: win });
+  });
+
   ipcMain.handle('window:toggle-clickthrough', () => {
     config.clickThrough = !config.clickThrough;
     applyClickThrough(config.clickThrough);
@@ -291,21 +334,23 @@ function registerIPC() {
     return config.alwaysOnTop;
   });
 
-  // 屏幕共享：Electron 默认不给系统音频轨道，需用 desktopCapturer + loopback
-  const { desktopCapturer, session: sessionModule } = require('electron');
-  if (sessionModule.defaultSession.setDisplayMediaRequestHandler) {
-    sessionModule.defaultSession.setDisplayMediaRequestHandler(async (_request, callback) => {
-      try {
-        const sources = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 1, height: 1 } });
-        const screen = sources.find((s) => s.id.startsWith('screen')) || sources[0];
-        if (!screen) { callback({}); return; }
-        // Windows 上 'loopback' 即系统音频
-        callback({ video: screen, audio: 'loopback' });
-      } catch (e) {
-        console.error('[MusicAni] 屏幕源枚举失败:', e);
-        callback({});
-      }
-    });
+  // 系统音频捕获：优先用 electron-audio-loopback（内部已注册 handler + 跨平台 feature flags）
+  // 若库不可用则降级到自建的 desktopCapturer loopback handler
+  if (!audioLoopback) {
+    const { desktopCapturer, session: sessionModule } = require('electron');
+    if (sessionModule.defaultSession.setDisplayMediaRequestHandler) {
+      sessionModule.defaultSession.setDisplayMediaRequestHandler(async (_request, callback) => {
+        try {
+          const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 1, height: 1 } });
+          const screen = sources[0];
+          if (!screen) { callback({}); return; }
+          callback({ video: screen, audio: 'loopback' });
+        } catch (e) {
+          console.error('[MusicAni] 屏幕源枚举失败:', e);
+          callback({});
+        }
+      });
+    }
   }
 
   ipcMain.on('window:move-by', (_e, dx, dy) => {
@@ -327,6 +372,50 @@ function registerIPC() {
     const [w, h] = win.getSize();
     win.setPosition(area.x + (area.width - w) / 2, area.y + (area.height - h) / 2);
   });
+
+  // 贴边吸附：检测窗口是否靠近屏幕边缘，返回吸附到的边缘
+  ipcMain.handle('window:snap-edge', () => {
+    if (!win || win.isDestroyed()) return null;
+    const area = screen.getPrimaryDisplay().workArea;
+    const [x, y] = win.getPosition();
+    const [w, h] = win.getSize();
+    const threshold = 40;
+    let edge = null;
+    if (x - area.x < threshold) edge = 'left';
+    else if (area.x + area.width - (x + w) < threshold) edge = 'right';
+    else if (y - area.y < threshold) edge = 'top';
+    else if (area.y + area.height - (y + h) < threshold) edge = 'bottom';
+    if (edge) config.snapEdge = edge;
+    else config.snapEdge = null;
+    saveConfig(config);
+    return edge;
+  });
+
+  // 吸附后收起/展开：收起时把窗口移到屏幕外只留 6px，展开恢复原位置
+  ipcMain.handle('window:collapse', (_e, edge) => {
+    if (!win || win.isDestroyed()) return;
+    const area = screen.getPrimaryDisplay().workArea;
+    const [x, y] = win.getPosition();
+    const [w, h] = win.getSize();
+    if (win._expandedBounds) {
+      win.setBounds(win._expandedBounds);
+      win._expandedBounds = null;
+      return false;
+    }
+    win._expandedBounds = { x, y, width: w, height: h };
+    const peek = 6;
+    let nx = x, ny = y;
+    if (edge === 'left') nx = area.x - w + peek;
+    else if (edge === 'right') nx = area.x + area.width - peek;
+    else if (edge === 'top') ny = area.y - h + peek;
+    else if (edge === 'bottom') ny = area.y + area.height - peek;
+    win.setPosition(Math.round(nx), Math.round(ny));
+    return true;
+  });
+
+  ipcMain.handle('window:is-collapsed', () => !!win?._expandedBounds);
+
+  ipcMain.handle('has-native-loopback', () => !!audioLoopback);
 
   ipcMain.handle('dialog:open-audio', async () => {
     const result = await dialog.showOpenDialog(win, {
@@ -384,9 +473,17 @@ app.whenReady().then(() => {
   });
 });
 
-app.on('before-quit', () => {
+app.on('before-quit', (e) => {
+  // 退出诊断：记录是谁触发的退出（便于排查意外退出）
+  const stack = new Error().stack || '';
+  console.log('[MusicAni] before-quit, app.quitting =', !!app.quitting);
+  if (isDev) console.log(stack.split('\n').slice(1, 5).join('\n'));
   app.quitting = true;
   saveCurrentBounds();
+});
+
+app.on('quit', (_e, exitCode) => {
+  console.log('[MusicAni] 应用退出，exitCode =', exitCode);
 });
 
 app.on('window-all-closed', () => {

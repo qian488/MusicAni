@@ -9,9 +9,48 @@
     "start": "electron .",
     "dev": "electron . --dev",
     "smoke": "electron . --smoke",
-    "icon": "node scripts/generate-icon.js"
+    "icon": "node scripts/generate-icon.js",
+    "test": "node --test tests/*.test.js",
+    "build:win": "electron-builder --win --x64",
+    "build:portable": "electron-builder --win --x64 --dir",
+    "pack": "electron-builder --dir"
+  },
+  "build": {
+    "appId": "com.musicani.desktop",
+    "productName": "MusicAni",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "**/*",
+      "!node_modules/.cache/**",
+      "!dist/**",
+      "!preview/**",
+      "!docs/**",
+      "!tests/**",
+      "!.github/**"
+    ],
+    "win": {
+      "icon": "assets/icon.png",
+      "target": [
+        { "target": "nsis", "arch": ["x64"] },
+        { "target": "portable", "arch": ["x64"] }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "MusicAni"
+    },
+    "extraMetadata": {
+      "main": "main.js"
+    }
   },
   "devDependencies": {
-    "electron": "^45.5.0"
+    "electron": "^45.5.0",
+    "electron-audio-loopback": "^1.0.6",
+    "electron-builder": "^26.18.0"
   }
 }

@@ -16,6 +16,17 @@ contextBridge.exposeInMainWorld('petAPI', {
   center: () => ipcRenderer.invoke('window:center'),
   moveBy: (dx, dy) => ipcRenderer.send('window:move-by', dx, dy),
   resizeBy: (dw, dh) => ipcRenderer.send('window:resize-by', dw, dh),
+  snapEdge: () => ipcRenderer.invoke('window:snap-edge'),
+  collapse: (edge) => ipcRenderer.invoke('window:collapse', edge),
+  isCollapsed: () => ipcRenderer.invoke('window:is-collapsed'),
+
+  // 菜单
+  showContextMenu: () => ipcRenderer.invoke('menu:context'),
+
+  // 原生系统音频回环（electron-audio-loopback 注册的通道）
+  enableLoopbackAudio: () => ipcRenderer.invoke('enable-loopback-audio'),
+  disableLoopbackAudio: () => ipcRenderer.invoke('disable-loopback-audio'),
+  hasNativeLoopback: () => ipcRenderer.invoke('has-native-loopback'),
 
   // 文件
   openAudioDialog: () => ipcRenderer.invoke('dialog:open-audio'),
@@ -26,4 +37,8 @@ contextBridge.exposeInMainWorld('petAPI', {
   onConfig: (cb) => ipcRenderer.on('config:init', (_e, cfg) => cb(cfg)),
   onToggleSettings: (cb) => ipcRenderer.on('ui:toggle-settings', () => cb()),
   onResized: (cb) => ipcRenderer.on('window:resized', () => cb()),
+  onSourceAction: (cb) => ipcRenderer.on('action:source', (_e, mode) => cb(mode)),
+  onPaletteAction: (cb) => ipcRenderer.on('action:palette', (_e, key) => cb(key)),
+  onToggleClickThrough: (cb) => ipcRenderer.on('action:toggle-clickthrough', () => cb()),
+  onToggleOnTop: (cb) => ipcRenderer.on('action:toggle-ontop', () => cb()),
 });

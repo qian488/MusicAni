@@ -1,6 +1,9 @@
 # 依赖
 node_modules/
 
+# 打包产物（由 CI/Release 生成，不入库）
+dist/
+
 # 运行时与测试临时文件
 smoke-screenshot.png
 smoke-settings.png

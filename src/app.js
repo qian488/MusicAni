@@ -10,22 +10,73 @@
     readAudio: async () => { throw new Error('浏览器预览模式不支持读取本地文件'); },
     onConfig: () => {}, onToggleSettings: () => {}, onResized: () => {},
     moveBy: () => {}, resizeBy: () => {},
+    snapEdge: async () => null, collapse: async () => false, isCollapsed: async () => false,
+    showContextMenu: async () => {},
+    enableLoopbackAudio: async () => {}, disableLoopbackAudio: async () => {}, hasNativeLoopback: async () => false,
+    onSourceAction: () => {}, onPaletteAction: () => {}, onToggleClickThrough: () => {}, onToggleOnTop: () => {},
   };
 
   const canvas = $('stage');
-  const particles = new ParticleSystem(canvas);
+  let renderer2D = new ParticleSystem(canvas);
+  let rendererGL = null; // 惰性创建 WebGL 渲染器（粒子模式的 GPU 后端）
+  let activeRenderer = renderer2D;
   const audio = new AudioEngine();
+  const bpmTracker = (window.BPMTracker) ? new BPMTracker({ bpmRange: [60, 180], historySeconds: 12 }) : null;
+  let prevFreqSnapshot = null;
+  let bpmInfo = { bpm: 0, confidence: 0, phase: 0, beats: false };
+
+  // 当前渲染模式：particles(2D) / particles-gl(WebGL) / ring / bars
+  function setVisualMode(mode) {
+    const wantGL = false; // 粒子模式默认用 Canvas 2D，WebGL 作为可选高性能后端
+    if (mode === 'ring') activeRenderer = new RingVisualizer(canvas);
+    else if (mode === 'bars') activeRenderer = new BarsVisualizer(canvas);
+    else {
+      if (wantGL && window.WebGLParticleSystem) {
+        if (!rendererGL) {
+          try { rendererGL = new WebGLParticleSystem(canvas); }
+          catch (e) { console.warn('WebGL 初始化失败，使用 2D:', e.message); }
+        }
+        activeRenderer = rendererGL || renderer2D;
+      } else {
+        activeRenderer = renderer2D;
+      }
+    }
+    activeRenderer.setPalette(cfg.palette);
+    activeRenderer.resize();
+    if (activeRenderer.setCount) activeRenderer.setCount(cfg.particleCount);
+    activeRenderer.showCore = cfg.showCore;
+    activeRenderer.showTrails = cfg.showTrails;
+  }
+
+  // 注入原生 loopback 钩子
+  let nativeLoopbackAvailable = false;
+  if (window.petAPI?.hasNativeLoopback) {
+    Promise.resolve(api.hasNativeLoopback()).then((v) => { nativeLoopbackAvailable = !!v; }).catch(() => {});
+  }
+  audio.setLoopbackHooks({
+    has: () => nativeLoopbackAvailable,
+    enable: () => api.enableLoopbackAudio(),
+    disable: () => api.disableLoopbackAudio(),
+  });
 
   let cfg = {
     sensitivity: 1, particleCount: 640, palette: 'aurora', volume: 0.8,
     showCore: true, showTrails: true, clickThrough: false, alwaysOnTop: true,
-    opacity: 1, inputMode: 'idle',
+    opacity: 1, inputMode: 'idle', visualMode: 'particles', preset: 'custom', snapEdge: null,
   };
   let trackName = '';
   let toastTimer = null;
   let dragDepth = 0;
   let currentObjectUrl = null;
   let autoConnectFailed = false;
+
+  // 风格预设：一键切换整套参数
+  const PRESETS = {
+    calm:   { label: '静谧', sensitivity: 0.7, particleCount: 420, palette: 'ocean', showTrails: false, showCore: true },
+    groove: { label: '律动', sensitivity: 1.0, particleCount: 640, palette: 'aurora', showTrails: true, showCore: true },
+    wild:   { label: '狂野', sensitivity: 1.6, particleCount: 1100, palette: 'ember', showTrails: true, showCore: true },
+    custom: { label: '自定义', },
+  };
 
   // -------------------------------------------------------------------------
   // 通用 UI
@@ -78,10 +129,10 @@
     cfg = { ...cfg, ...patch };
     audio.setSensitivity(cfg.sensitivity);
     audio.setVolume(cfg.volume);
-    particles.setCount(cfg.particleCount);
-    particles.setPalette(cfg.palette);
-    particles.showCore = !!cfg.showCore;
-    particles.showTrails = !!cfg.showTrails;
+    if (activeRenderer.setCount) activeRenderer.setCount(cfg.particleCount);
+    activeRenderer.setPalette(cfg.palette);
+    activeRenderer.showCore = !!cfg.showCore;
+    activeRenderer.showTrails = !!cfg.showTrails;
 
     const setVal = (id, v) => { const el = $(id); if (el) el.value = v; };
     setVal('sensitivity', cfg.sensitivity);
@@ -100,6 +151,12 @@
 
     document.querySelectorAll('.palette-btn').forEach((b) => {
       b.classList.toggle('active', b.dataset.palette === cfg.palette);
+    });
+    document.querySelectorAll('.source-btn[data-mode]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.mode === (cfg.visualMode || 'particles'));
+    });
+    document.querySelectorAll('.preset-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.preset === (cfg.preset || 'custom'));
     });
     updateStatus();
   }
@@ -233,8 +290,32 @@
     b.innerHTML =
       '<span class="swatch" style="background:linear-gradient(90deg,hsl(' + pal.hueLow + ',' + pal.sat + '%,' + pal.light + '%),hsl(' + pal.hueHigh + ',' + pal.sat + '%,' + pal.light + '%))"></span>' +
       '<span>' + pal.name + '</span>';
-    b.addEventListener('click', () => save({ palette: key }));
+    b.addEventListener('click', () => save({ palette: key, preset: 'custom' }));
     paletteWrap.appendChild(b);
+  });
+
+  // 预设按钮
+  const presetWrap = $('presets');
+  Object.entries(PRESETS).forEach(([key, p]) => {
+    const b = document.createElement('button');
+    b.className = 'preset-btn' + (key === cfg.preset ? ' active' : '');
+    b.dataset.preset = key;
+    b.textContent = p.label;
+    b.addEventListener('click', () => {
+      const patch = { ...p, preset: key };
+      delete patch.label;
+      save(patch);
+      toast('已切换预设：' + p.label);
+    });
+    presetWrap.appendChild(b);
+  });
+
+  // 视觉模式按钮
+  document.querySelectorAll('.source-btn[data-mode]').forEach((b) => {
+    b.addEventListener('click', () => {
+      save({ visualMode: b.dataset.mode });
+      if (setVisualMode) setVisualMode(b.dataset.mode);
+    });
   });
 
   // 拖放音频
@@ -293,6 +374,53 @@
   window.addEventListener('mouseup', () => { dragging = false; });
   window.addEventListener('blur', () => { dragging = false; });
 
+  // 拖拽结束时检测贴边吸附
+  window.addEventListener('mouseup', async () => {
+    if (window.petAPI) {
+      const edge = await api.snapEdge();
+      if (edge && !cfg.snapLatched) {
+        cfg.snapLatched = true;
+        save({ snapEdge: edge });
+        toast('已吸附到' + { left: '左', right: '右', top: '上', bottom: '下' }[edge] + '边缘');
+      } else if (!edge) {
+        cfg.snapLatched = false;
+      }
+    }
+  });
+
+  // 右键菜单
+  canvas.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    api.showContextMenu();
+  });
+  api.onSourceAction((mode) => useSource(mode));
+  api.onPaletteAction((key) => save({ palette: key }));
+  api.onToggleClickThrough(() => {
+    const next = !cfg.clickThrough;
+    save({ clickThrough: next });
+  });
+  api.onToggleOnTop(() => {
+    const next = !cfg.alwaysOnTop;
+    save({ alwaysOnTop: next });
+  });
+
+  // 贴边收起 / 悬停展开：双击粒子区切换；收起后鼠标移入自动展开
+  let collapsedState = false;
+  canvas.addEventListener('dblclick', async () => {
+    if (!window.petAPI) return;
+    const edge = cfg.snapEdge;
+    if (!edge) { toast('先将窗口拖到屏幕边缘'); return; }
+    collapsedState = await api.collapse(edge);
+    canvas.style.cursor = collapsedState ? 'default' : 'move';
+  });
+  canvas.addEventListener('mouseenter', async () => {
+    if (collapsedState && window.petAPI) {
+      await api.collapse(cfg.snapEdge);
+      collapsedState = false;
+      canvas.style.cursor = 'move';
+    }
+  });
+
   // 右下角手柄缩放
   let resizing = false;
   let lastResizeX = 0;
@@ -322,7 +450,7 @@
   const doResize = () => {
     if (resizeQueued) return;
     resizeQueued = true;
-    requestAnimationFrame(() => { particles.resize(); resizeQueued = false; });
+    requestAnimationFrame(() => { activeRenderer.resize(); resizeQueued = false; });
   };
   window.addEventListener('resize', doResize);
   api.onResized(doResize);
@@ -333,6 +461,7 @@
   api.getConfig()
     .then((c) => {
       applyConfig(c);
+      if (c.visualMode && c.visualMode !== 'particles') setVisualMode(c.visualMode);
       // 默认输入源：系统音频。启动即自动捕获，无需手动拖入文件。
       setTimeout(() => {
         if (audio.mode === 'idle') useSource('system');
@@ -359,15 +488,29 @@
     last = now;
     // 跳帧时仍分析音频（否则听不到声音恢复），只是跳过渲染
     const a = audio.analyze();
+
+    // BPM 跟踪：用频谱通量作为 onset 强度
+    if (bpmTracker && a.frequencyData) {
+      const flux = window.computeSpectralFlux(a.frequencyData, prevFreqSnapshot);
+      bpmInfo = bpmTracker.update(flux, now);
+      if (!prevFreqSnapshot) prevFreqSnapshot = new Uint8Array(a.frequencyData.length);
+      prevFreqSnapshot.set(a.frequencyData);
+      // 预测的拍点也可触发一次冲击波（比能量检测更早）
+      if (bpmInfo.beats && bpmInfo.confidence > 0.5 && activeRenderer.onBeat) {
+        activeRenderer.onBeat(0.35);
+      }
+    }
+
     const skipRender = quietFrames > 120 && (++skipCount % 4 !== 0);
     if (skipRender) return;
     if (quietFrames <= 120) skipCount = 0;
-    particles.frame(a, dt);
-    // 实时显示检测到的音名
+    activeRenderer.frame(a, dt);
+    // 实时显示检测到的音名与 BPM
     if (audio.mode === 'system' || audio.mode === 'mic') {
+      const bpmText = bpmInfo.bpm ? '  ' + Math.round(bpmInfo.bpm) + 'BPM' : '';
       $('status-text').textContent = a.note
-        ? (audio.mode === 'system' ? '系统音频 · ' : '麦克风 · ') + a.note + '  ' + Math.round(a.pitch) + 'Hz'
-        : (audio.mode === 'system' ? '系统音频捕获中' : '麦克风输入中');
+        ? (audio.mode === 'system' ? '系统音频 · ' : '麦克风 · ') + a.note + '  ' + Math.round(a.pitch) + 'Hz' + bpmText
+        : (audio.mode === 'system' ? '系统音频捕获中' : '麦克风输入中') + bpmText;
     }
     const icon = $('status-icon');
     icon.style.textShadow = a.level > 0.05

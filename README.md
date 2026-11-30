@@ -6,27 +6,38 @@
 | --- | --- |
 | ![粒子效果](preview/particle.png) | ![设置面板](preview/settings.png) |
 
-## 运行
+## 下载安装包
+
+到 [Releases](https://github.com/qian488/MusicAni/releases) 下载 Windows 安装包（`.exe`）或便携版，双击即可运行，无需安装 Node。
+
+## 源码运行
 
 ```bash
 npm install
 npm start
 ```
 
-开发模式（打开 DevTools）：
+开发模式（打开 DevTools）：`npm run dev` · 冒烟测试：`npm run smoke` · 单元测试：`npm test`
+
+## 打包
 
 ```bash
-npm run dev
+npm run build:win       # NSIS 安装包 + 便携版（输出到 dist/）
+npm run build:portable  # 仅解包目录，快速验证
 ```
 
 ## 使用
 
 | 操作 | 说明 |
 | --- | --- |
-| **默认系统音频** | 启动即自动捕获电脑正在播放的声音，无需手动操作 |
+| **默认系统音频** | 启动即自动捕获电脑正在播放的声音，原生 loopback 免弹窗、无需手动操作 |
 | **拖入音频文件** | 也可把 mp3 / wav / flac 等文件拖到窗口上切换为文件播放 |
 | **调整大小** | 拖动窗口右下角的小三角手柄；尺寸会记住 |
-| **设置面板** | 点击右上角 `⚙`，可切换输入源、调节灵敏度 / 粒子数 / 音量 / 透明度、切换配色 |
+| **设置面板** | 点击右上角 `⚙`，可切换风格预设、视觉模式、输入源、灵敏度 / 粒子数 / 音量 / 透明度、配色 |
+| **风格预设** | 静谧 / 律动 / 狂野 / 自定义，一键切换整套参数 |
+| **视觉模式** | 粒子流（Canvas 2D）/ 波形环 / 频谱条，设置面板切换 |
+| **贴边吸附** | 窗口拖到屏幕边缘会吸附；双击粒子区收起成细线，鼠标移入自动展开 |
+| **右键菜单** | 窗口上右键：切输入源、选配色、穿透、置顶、设置、隐藏、退出 |
 | **拖动窗口** | 按住粒子区域拖动；窗口会记住上次位置 |
 | **空格** | 播放 / 暂停 |
 | **Esc** | 关闭设置面板 |
@@ -38,7 +49,7 @@ npm run dev
 
 - **音频文件**：本地文件循环播放，走 Web Audio 分析链。
 - **麦克风**：直接读取麦克风输入，不回放以避免啸叫。
-- **系统音频**：通过屏幕共享的「分享系统音频」能力捕获电脑正在播放的声音。首次使用会在系统弹窗中要求选择共享内容，**请勾选「分享系统音频」**；浏览器/系统会显示共享中提示条，这是平台限制。
+- **系统音频**：优先用 `electron-audio-loopback` 原生回环捕获（Windows/macOS/Linux 均无需虚拟声卡、无共享弹窗）；若该模块不可用则降级到 Chromium 的 `getDisplayMedia` 方案。
 
 ### 实时映射关系
 
@@ -74,18 +85,33 @@ MusicAni/
 ├── index.html / styles.css  渲染层 UI
 ├── src/
 │   ├── audio-engine.js      音频输入与特征提取（频段/RMS/节拍/质心）
-│   ├── particle-system.js   Canvas 粒子渲染与配色方案
+│   ├── pitch-detector.js    YIN 音高检测
+│   ├── bpm-detector.js      BPM 跟踪 + 频谱通量 onset
+│   ├── particle-system.js   Canvas 2D 粒子渲染与配色方案
+│   ├── alt-renderers.js     波形环 / 频谱条渲染器
+│   ├── webgl-renderer.js    WebGL 粒子渲染器（可选高性能后端）
 │   └── app.js               交互与配置粘合层
-└── scripts/generate-icon.js 零依赖生成托盘图标
+├── tests/audio.test.js      算法单元测试（Node test runner）
+├── .github/workflows/ci.yml GitHub Actions CI
+└── scripts/generate-icon.js 零依赖生成 256×256 图标
 ```
 
 配置保存在 `%APPDATA%/musicani/musicani-config.json`（窗口位置、灵敏度、配色等）。
+
+## 测试
+
+```bash
+npm test   # Node 内置 test runner，无需额外依赖
+```
+
+覆盖：YIN 音高检测（纯音精度、谐波复合音、静音、噪声误报）与 BPM 跟踪（周期性 onset 估计 120 BPM）。CI 在 GitHub Actions 上每次 push/PR 自动运行。
 
 ## 常见问题
 
 - 执行 `npm start` 后没有出现窗口、而是直接打印 Node 信息：说明环境变量 `ELECTRON_RUN_AS_NODE` 被设成了 `1`。用 `ELECTRON_RUN_AS_NODE= npm start`（PowerShell：`$env:ELECTRON_RUN_AS_NODE=''; npm start`）启动即可。
 - 首次运行需要下载 Electron 运行时（约 150 MB），后续启动直接使用缓存。
 - `npm run smoke` 会在项目根目录生成两张渲染截图并自动退出，用于快速验证渲染链路。
+- 系统音频捕获优先走原生 loopback（免弹窗）；若当前平台不支持，会降级到 `getDisplayMedia`，此时按提示选择共享源即可。
 
 ## 说明
 

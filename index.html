@@ -40,6 +40,20 @@
 
     <div class="settings-body">
       <div class="group">
+        <div class="group-title">风格预设</div>
+        <div id="presets" class="preset-grid"></div>
+      </div>
+
+      <div class="group">
+        <div class="group-title">视觉模式</div>
+        <div id="visual-modes" class="source-grid">
+          <button class="source-btn" data-mode="particles">粒子流</button>
+          <button class="source-btn" data-mode="ring">波形环</button>
+          <button class="source-btn" data-mode="bars">频谱条</button>
+        </div>
+      </div>
+
+      <div class="group">
         <div class="group-title">音频来源</div>
         <div class="source-grid">
           <button class="source-btn" data-source="file">音频文件</button>
@@ -96,6 +110,9 @@
   <script src="src/pitch-detector.js"></script>
   <script src="src/audio-engine.js"></script>
   <script src="src/particle-system.js"></script>
+  <script src="src/alt-renderers.js"></script>
+  <script src="src/webgl-renderer.js"></script>
+  <script src="src/bpm-detector.js"></script>
   <script src="src/app.js"></script>
 </body>
 </html>
